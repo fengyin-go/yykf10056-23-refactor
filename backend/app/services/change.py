@@ -1,7 +1,9 @@
 """变更签收领域服务：字段、状态和动作来自业务配置，数据处理骨架由基类复用。"""
 from __future__ import annotations
 
+from app.services import version_hold
 from app.services.base import BaseModuleService
+from app.store import store
 
 
 class ChangeService(BaseModuleService):
@@ -16,20 +18,27 @@ class ChangeService(BaseModuleService):
     NEGATIVE_ACTIONS = ["撤回记录"]
 
     def check_hold_plan(self) -> dict:
-        """变更签收 → 种植计划 action_hold：列出被未签收变更阻塞的种植计划。"""
-        from app.store import store
-        changes = store.rows(self.MODULE)
-        pending_changes = [c for c in changes if c.get("status") == "待确认"]
+        """变更签收 → 种植计划 action_hold：列出被未签收变更阻塞的种植计划。
+
+        版本匹配与季末计划发布共用 :mod:`app.services.version_hold` 的核验
+        规则，保证页面上的阻塞检查与发布动作的实际回执口径一致。
+        """
+        rule = version_hold.VersionHold.from_config(version_hold.CHANGE_PENDING_HOLD_CONFIG)
+        assert rule is not None
+        changes = store.rows(rule.source)
+        pending_changes = [
+            c for c in changes if c.get("status") == rule.source_status
+        ]
         plans = store.rows("seasonplan")
         blocked = []
         for plan in plans:
-            version = plan.get("生效版本", "")
-            if any(c.get("生效版本", "") == version for c in pending_changes):
+            version = plan.get(rule.match_field, "")
+            if version_hold.iter_pending_for_version(pending_changes, version, rule):
                 blocked.append({"plan_id": plan["id"], "version": version, "status": plan.get("status")})
         return {
             "ok": True,
             "pending_change_count": len(pending_changes),
             "blocked_plans": blocked,
             "blocked_count": len(blocked),
-            "message": "本季还有待确认的变更单，请先签收变更。" if blocked else "所有变更已签收",
+            "message": rule.message if blocked else version_hold.ALL_CHANGES_SIGNED_MESSAGE,
         }

@@ -52,6 +52,17 @@ class Store:
         ).fetchone()
         return json.loads(row[0]) if row else []
 
+    def snapshot_rows(self, module):
+        """读取模块当前已提交的整份记录：始终使用独立短连接。
+
+        跨模块版本核验（季末计划 → 变更单）必须看到核验时刻最新已提交的
+        事实，不能复用业务写事务的连接：写事务的读快照在首次读取时固定，
+        会漏掉事务开始后其他连接刚提交的同版本变更；慢扫描也不应借写事务
+        持有数据库锁。
+        """
+        with closing(self.connect()) as db:
+            return self.read(db, module)
+
     def module_names(self):
         return sorted(SEED_ROWS)
 
@@ -59,9 +70,12 @@ class Store:
         active = self.active.get()
         if active:
             db, current, records = active
-            return records if module == current else self.read(db, module)
-        with closing(self.connect()) as db:
-            return self.read(db, module)
+            if module == current:
+                # 本模块的写事务记录列表由服务就地修改，提交时整体写回。
+                return records
+            # 跨模块读取走独立短连接，取最新已提交快照，而不是写事务的旧快照。
+            return self.snapshot_rows(module)
+        return self.snapshot_rows(module)
 
     def find(self, module, entry_id):
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)

@@ -18,7 +18,8 @@
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   ├── app/services/version_hold.py 发布↔签收共用的版本核验与读取边界
+│   └── app/store.py          内存数据仓库与示例数据（SQLite 持久化）
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -77,3 +78,9 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 季末计划「发布计划」与变更签收共用 `app/services/version_hold.py` 的版本核验：
+  按 `生效版本` 等值匹配 `待确认` 变更。发布先在写事务之外做预检（慢扫描不持
+  写锁，无关版本的签收可并行），进入计划写事务后、改写状态前再做一次新鲜复核，
+  与变更写入在 SQLite 写锁上串行；预检之后才提交的同版本待签仍会返回既有阻塞
+  回执，不会拿旧的空结果发布。`/api/business/change-hold-plan` 与发布动作走同一
+  套核验口径。

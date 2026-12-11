@@ -3,4 +3,7 @@ from __future__ import annotations
 
 from app.routers import business, resource
 
-ROUTERS = [resource, business]
+# 跨模块固定路径（/api/business/<固定动作>）必须先于资源动态路由注册：
+# 否则 /api/business/change-hold-plan 会被 GET /api/{module}/{entry_id}
+# 抢先匹配，并因 entry_id 不是整数返回 422，共用版本核验接口将不可达。
+ROUTERS = [business, resource]
